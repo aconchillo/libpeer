@@ -151,12 +151,22 @@ static int agent_create_host_addr(Agent* agent) {
 static int agent_create_stun_addr(Agent* agent, Address* serv_addr) {
   int ret = -1;
   Address bind_addr;
+  Address* related_host_addr = NULL;
   StunMessage send_msg;
   StunMessage recv_msg;
   memset(&send_msg, 0, sizeof(send_msg));
   memset(&recv_msg, 0, sizeof(recv_msg));
 
   stun_msg_create(&send_msg, STUN_CLASS_REQUEST | STUN_METHOD_BINDING);
+
+  // Find the corresponding host candidate that matches the server address family
+  for (int i = 0; i < agent->local_candidates_count; i++) {
+    if (agent->local_candidates[i].type == ICE_CANDIDATE_TYPE_HOST &&
+        agent->local_candidates[i].addr.family == serv_addr->family) {
+      related_host_addr = &agent->local_candidates[i].addr;
+      break;
+    }
+  }
 
   ret = agent_socket_send(agent, serv_addr, send_msg.buf, send_msg.size);
 
@@ -173,8 +183,17 @@ static int agent_create_stun_addr(Agent* agent, Address* serv_addr) {
 
   stun_parse_msg_buf(&recv_msg);
   memcpy(&bind_addr, &recv_msg.mapped_addr, sizeof(Address));
-  IceCandidate* ice_candidate = agent->local_candidates + agent->local_candidates_count++;
+  IceCandidate* ice_candidate = agent->local_candidates + agent->local_candidates_count;
+
+  // Create the SRFLX candidate with the mapped address from STUN response
   ice_candidate_create(ice_candidate, agent->local_candidates_count, ICE_CANDIDATE_TYPE_SRFLX, &bind_addr);
+
+  // Set the related address (raddr) to the host candidate address
+  if (related_host_addr != NULL) {
+    memcpy(&ice_candidate->raddr, related_host_addr, sizeof(Address));
+  }
+
+  agent->local_candidates_count++;
   return ret;
 }
 
